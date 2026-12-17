@@ -1,0 +1,8 @@
+{
+    "uuid": "noclip@local",
+    "name": "NoClip",
+    "description": "등록한 기기와 텍스트 및 파일 클립보드를 공유합니다.",
+    "shell-version": ["42","43","44"],
+    "version": 1,
+    "version-name": "1.0"
+}

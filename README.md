@@ -1,1 +1,55 @@
+<p align="center">
+  <img src="assets/NoClip.png" width="104" height="104" alt="NoClip">
+</p>
 
+<h1 align="center">NoClip</h1>
+
+<p align="center">한 PC에서 <kbd>Ctrl</kbd> + <kbd>C</kbd>, 다른 PC에서 <kbd>Ctrl</kbd> + <kbd>V</kbd></p>
+<p align="center">Windows x64 &nbsp; | &nbsp; GNOME Wayland / X11 &nbsp; | &nbsp; Linux x86-64, ARM64, ARMv7</p>
+
+NoClip은 두 PC 사이에서 텍스트와 파일을 양방향으로 공유하는 트레이 앱입니다. 두 기기가 직접 연결되므로 별도의 중계 서버나 계정이 필요 없습니다.
+
+## 시작하기
+
+[GitHub Releases](https://github.com/zygn/NoClip/releases)에서 운영체제에 맞는 1.0 배포본을 받으세요. 소스에서 직접 빌드하려면 [빌드 안내](docs/BUILD.md)를 참고하세요.
+
+| 운영체제 | 파일 | 실행 방법 |
+| --- | --- | --- |
+| Windows x64 | `NoClip-v1.0-Windows-x64.zip` | 압축을 풀고 `NoClip.exe`를 실행합니다. |
+| Linux GNOME | `NoClip-v1.0-Linux.tar.gz` | 압축을 푼 폴더에서 `sh install-gnome.sh`를 실행합니다. |
+
+1. 두 PC에서 NoClip을 실행합니다. Windows에서는 트레이 아이콘을 우클릭하고 GNOME에서는 상단 패널 아이콘을 누릅니다.
+2. 한쪽에서 **IP로 연결하기**를 누르고 다른 PC의 **내 IP**에 표시된 주소를 입력합니다.
+3. 두 기기의 확인 코드와 IP를 비교합니다. 요청한 기기가 맞으면 받는 쪽에서 **확인**을 누릅니다.
+4. **공유 중**이 표시되면 텍스트나 파일을 복사합니다. 파일은 수신 알림이 뜬 뒤 원하는 폴더에서 붙여넣습니다.
+
+> [!IMPORTANT]
+> 복사하는 순간 상대 PC로 전송됩니다. 비밀번호, 인증 코드, 개인 문서를 다룰 때는 먼저 **공유 일시 중지**를 선택하세요.
+
+## 자주 쓰는 기능
+
+- **수신 한도**에서 파일 수와 총용량을 한 번에 조절합니다. 한쪽에서 바꾸면 양쪽에 반영됩니다. 초기 한도는 32개와 64 MiB입니다.
+- **공유 폴더 선택**으로 보낼 수 있는 파일의 위치를 제한합니다. 폴더 안에서 직접 복사한 파일만 전송합니다.
+- Windows에서는 **로그온시 자동 시작**을 체크합니다. GNOME은 확장이 활성화되어 있으면 로그인할 때 실행됩니다.
+- Linux의 **서비스 종료**로 프로세스와 패널 아이콘을 닫습니다. 파일 앱의 **NoClip** 바로가기나 앱 목록에서 다시 실행할 수 있습니다.
+
+## 지원 범위
+
+한 번에 한 기기와 연결합니다. 사설 IPv4 또는 양쪽에서 접근 가능한 `100.64.0.0/10` 주소를 사용합니다. 연결에는 TCP 47381 포트가 필요합니다. 신뢰하는 상대에게만 접근을 허용하세요.
+
+일반 텍스트와 파일을 지원합니다. 폴더, 서식 있는 텍스트, 클립보드에 직접 복사한 이미지 데이터는 지원하지 않습니다. 스크린샷은 파일로 저장한 뒤 보낼 수 있습니다.
+
+[설치와 문제 해결](docs/USAGE.md) | [직접 빌드하기](docs/BUILD.md) | [연결과 데이터 처리](docs/PROTOCOL.md) | [변경 기록](CHANGELOG.md)
+
+## 기여자
+
+Codex
+
+## 라이선스
+
+| 범위 | 조건 |
+| --- | --- |
+| Go 앱, 설정 대화상자, 설치 및 빌드 도구 | [MIT](LICENSE) |
+| GNOME Shell 확장 코드와 메타데이터 | [GPL-2.0-or-later](gnome/README.md) |
+| NoClip 로고와 아이콘 | [별도 권리 안내](assets/NOTICE.md) |
+| 외부 라이브러리 | [저작권 및 라이선스 원문](THIRD_PARTY_NOTICES.md) |
