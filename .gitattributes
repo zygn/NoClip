@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.svg text eol=lf
+*.sh text eol=lf
+*.go text eol=lf
+*.js text eol=lf
+*.syso binary
+*.exe binary
+*.zip binary
+*.gz binary
