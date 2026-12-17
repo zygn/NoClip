@@ -15,8 +15,8 @@ NoClip은 두 PC 사이에서 텍스트와 파일을 양방향으로 공유하�
 
 | 운영체제 | 파일 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | `NoClip-v1.0-Windows-x64.zip` | 압축을 풀고 `NoClip.exe`를 실행합니다. |
-| Linux GNOME | `NoClip-v1.0-Linux.tar.gz` | 압축을 푼 폴더의 터미널 경로에서 `./install-gnome.sh`를 실행합니다. |
+| Windows x64 | [NoClip-v1.0-Windows-x64.zip](https://github.com/zygn/NoClip/releases/download/1.0.0/NoClip-v1.0-Windows-x64.zip) | 압축을 풀고 `NoClip.exe`를 실행합니다. |
+| Linux GNOME | [NoClip-v1.0-Linux.tar.gz](https://github.com/zygn/NoClip/releases/download/1.0.0/NoClip-v1.0-Linux.tar.gz) | 압축을 푼 폴더의 터미널 경로에서 `./install-gnome.sh`를 실행합니다. |
 
 1. 두 PC에서 NoClip을 실행합니다. Windows에서는 트레이 아이콘을 우클릭하고 GNOME에서는 상단 패널 아이콘을 누릅니다.
 2. 한쪽에서 **IP로 연결하기**를 누르고 다른 PC의 **내 IP**에 표시된 주소를 입력합니다.
