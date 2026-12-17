@@ -10,6 +10,8 @@ Windows와 Linux에서 텍스트나 파일을 복사하고 다른 PC에 붙여�
 
 압축을 풀고 `NoClip.exe`를 실행합니다. 별도 설치가 필요 없는 서명되지 않은 빌드입니다. 작업 표시줄의 알림 영역에서 NoClip 아이콘을 우클릭해 메뉴를 엽니다. 아이콘이 보이지 않으면 숨겨진 아이콘 목록을 확인하세요.
 
+Windows에서 연결 요청이 차단되면 `Win + R`을 누르고 `wf.msc`를 실행합니다. **인바운드 규칙**에서 **새 규칙**과 **사용자 지정**을 선택하세요. 실행 중인 `NoClip.exe`의 경로, TCP 로컬 포트 `47381`, 상대 PC의 원격 IPv4 주소를 지정한 뒤 신뢰하는 네트워크 프로필에서만 **연결 허용**을 선택합니다. 기존에 같은 프로그램을 차단한 규칙이 있는지도 확인하세요.
+
 ### GNOME에서 X11 또는 Wayland 사용
 
 로그인한 사용자의 데스크톱에서 터미널을 열고, 압축을 푼 `NoClip-v1.0-Linux` 폴더로 이동해 다음 명령을 실행합니다.
@@ -20,6 +22,12 @@ sh install-gnome.sh
 ```
 
 설치 프로그램이 CPU와 GNOME Shell 버전을 확인해 현재 사용자 확장 폴더에 맞는 파일을 복사합니다. 설치 스크립트에는 sudo를 쓰지 마세요. `gnome-shell`, `gnome-extensions`, `zenity`가 필요합니다. 슬라이더는 GJS와 GTK 3을 사용합니다. Ubuntu와 Debian에서 필요한 도구가 없다면 `sudo apt install zenity gjs gir1.2-gtk-3.0`으로 설치합니다. GJS 또는 GTK 3을 사용할 수 없으면 두 숫자칸이 있는 Zenity 창이 대신 열립니다.
+
+설치 프로그램은 UFW를 우선 사용하고, UFW가 설치되어 있지 않을 때만 iptables를 사용합니다. 둘 다 없으면 질문 없이 설치를 계속합니다. UFW가 꺼져 있거나 상태를 확인할 수 없는 경우에도 iptables로 전환하지 않습니다.
+
+터미널에서 TCP 47381 연결을 허용할지 물어보면 **Enter** 또는 **N**을 눌러 건너뛸 수 있습니다. **y**를 선택하면 방화벽 설정에만 `sudo`를 사용합니다. 주소를 묻는 메시지가 나오면 상대 PC의 사설 IPv4 주소 또는 VPN 주소를 입력하세요. 주소를 비워 두면 규칙을 추가하지 않습니다.
+
+iptables로 허용하면 systemd 서비스가 부팅할 때마다 해당 IP의 TCP 47381 규칙만 복원합니다. 이전에 추가한 규칙도 새 `./install-gnome.sh`에서 **y**를 선택하고 같은 IP를 입력하면 중복 없이 자동 복원을 등록할 수 있습니다.
 
 설치 직후 상단 패널에 아이콘이 나타나지 않으면 로그아웃하고 다시 로그인한 다음 파일 앱이나 GNOME 앱 목록에서 **NoClip**을 실행합니다. 터미널에서 직접 확장을 켤 때는 다음 명령을 사용합니다.
 
@@ -129,6 +137,50 @@ Windows 트레이와 GNOME 상단 패널의 아이콘은 공유 중일 때 원�
 - 폴더 자체를 Ctrl+C로 전송하거나 잘라내기로 이동하는 기능은 지원하지 않습니다. 서식과 원본 스크린샷을 직접 붙여넣을 수는 없지만 이미지 파일은 일반 파일로 보낼 수 있습니다.
 
 ## 연결 문제 해결
+
+### Linux 방화벽
+
+**UFW**를 사용 중이라면 `sudo ufw status`로 활성 상태를 확인하고 아래 예시의 주소를 상대 PC의 IPv4 주소로 바꾸세요.
+
+```sh
+sudo ufw allow proto tcp from 192.168.0.10 to any port 47381
+sudo ufw status numbered
+```
+
+앱 삭제 후에도 방화벽 규칙은 남습니다. 더 이상 필요하지 않으면 등록한 IP 주소로 삭제하세요.
+
+```sh
+sudo ufw delete allow proto tcp from 192.168.0.10 to any port 47381
+```
+
+**iptables**를 사용한다면 아래 예시의 `192.168.0.10`을 등록한 IP로 바꾸세요. 첫 번째 명령에서 `enabled`가 표시되는지, 두 번째 명령에서 해당 IP의 TCP 47381 허용 규칙이 보이는지 확인합니다.
+
+```sh
+systemctl is-enabled noclip-iptables-192.168.0.10.service
+sudo iptables -L INPUT -n
+```
+
+부팅할 때 UFW가 설치되어 있거나 iptables가 없으면 복원을 건너뜁니다. systemd를 사용할 수 없거나 자동 복원 등록에 실패했다면 재부팅 후 규칙이 사라질 수 있습니다. 현재 규칙이 없을 때만 다음 명령으로 임시 허용할 수 있습니다.
+
+```sh
+sudo iptables -I INPUT -s 192.168.0.10 -p tcp --dport 47381 -j ACCEPT
+```
+
+앱을 삭제하거나 IP가 바뀌어도 이전 서비스와 규칙은 남습니다. 자동 복원을 등록한 경우 더 이상 사용하지 않는 IP의 NoClip 서비스를 먼저 삭제하세요.
+
+```sh
+sudo systemctl disable noclip-iptables-192.168.0.10.service
+sudo rm -- /etc/systemd/system/noclip-iptables-192.168.0.10.service
+sudo systemctl daemon-reload
+```
+
+현재 적용 중인 규칙도 남아 있다면 같은 IP로 삭제하세요.
+
+```sh
+sudo iptables -D INPUT -s 192.168.0.10 -p tcp --dport 47381 -j ACCEPT
+```
+
+### 연결과 기기 등록
 
 - 처음 등록할 때는 요청을 받을 PC가 TCP 47381 포트에서 요청을 받을 수 있어야 합니다. 승인 후에는 양쪽에서 연결을 시도합니다. 하나의 연결만 성립해도 양방향 공유가 가능합니다. 방화벽을 확인할 때는 신뢰하는 네트워크에서 필요한 상대 IP에만 포트를 허용하세요.
 - 사설 IPv4 또는 `100.64.0.0/10` 범위의 주소를 지원합니다. 입력한 주소가 상대 PC의 **내 IP**에 표시된 주소와 일치하는지 확인하세요.
