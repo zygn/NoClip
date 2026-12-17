@@ -138,7 +138,8 @@ func expect(r io.Reader, want byte) error {
 // A request contains no clipboard data. The responder must explicitly allow
 // the TLS identity, and the requester must still be present to confirm it.
 func (a *app) enroll(parent context.Context, c *tls.Conn, server bool, ip, peer string, p *preferences) error {
-	if c.ConnectionState().NegotiatedProtocol != pairingProtocol || !validID(peer) || p.Pin != "" || (p.IP != "" && p.IP != ip) {
+	proto := c.ConnectionState().NegotiatedProtocol
+	if !matchesProtocol(proto, pairingProtocol) || !validID(peer) || p.Pin != "" || (p.IP != "" && p.IP != ip) {
 		return errProtocol
 	}
 	ctx, cancel := context.WithTimeout(parent, 65*time.Second)

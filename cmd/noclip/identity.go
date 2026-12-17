@@ -17,6 +17,12 @@ import (
 
 const protocol = "noclip/1"
 const pairingProtocol = "noclip/pair/1"
+const pauseSupport = "+pause"
+const folderSupport = pauseSupport + "+folder"
+
+func matchesProtocol(got, base string) bool {
+	return got == base || got == base+pauseSupport || got == base+folderSupport
+}
 
 type identity struct {
 	id   string
@@ -107,9 +113,9 @@ func (me identity) config(peer string, listener bool) *tls.Config {
 	}
 	cfg := &tls.Config{
 		Certificates: []tls.Certificate{me.cert}, MinVersion: tls.VersionTLS13,
-		NextProtos: []string{alpn}, SessionTicketsDisabled: true,
+		NextProtos: []string{alpn + folderSupport, alpn + pauseSupport, alpn}, SessionTicketsDisabled: true,
 		VerifyConnection: func(s tls.ConnectionState) error {
-			if s.NegotiatedProtocol != alpn || len(s.PeerCertificates) != 1 {
+			if !matchesProtocol(s.NegotiatedProtocol, alpn) || len(s.PeerCertificates) != 1 {
 				return errors.New("unexpected TLS peer or protocol")
 			}
 			key, ok := s.PeerCertificates[0].PublicKey.(ed25519.PublicKey)

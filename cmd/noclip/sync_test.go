@@ -34,7 +34,7 @@ func testID(t *testing.T) identity {
 func testApp(t *testing.T, ctx context.Context) *app {
 	t.Helper()
 	d := t.TempDir()
-	return &app{ctx: ctx, me: testID(t), path: filepath.Join(d, "peer.json"), prefs: preferences{Limits: defaults(), Folder: d}, views: make(chan display, 32), limitsChanged: make(chan struct{}, 1), notices: make(chan int, 2)}
+	return &app{ctx: ctx, me: testID(t), path: filepath.Join(d, "peer.json"), prefs: preferences{Limits: defaults(), Folder: d}, views: make(chan display, 32), limitsChanged: make(chan struct{}, 1), pauseChanged: make(chan bool), notices: make(chan int, 2)}
 }
 func TestFraming(t *testing.T) {
 	for _, f := range []frame{{}, {clock: 1, text: "한글\nline 2 🖥️"}} {
@@ -124,9 +124,18 @@ func simulate() *fakeClip {
 func (b *fakeClip) Watch(ctx context.Context, out chan<- struct{}) error {
 	b.mu.Lock()
 	b.events = out
+	select {
+	case <-b.ready:
+	default:
+		close(b.ready)
+	}
 	b.mu.Unlock()
-	close(b.ready)
 	<-ctx.Done()
+	b.mu.Lock()
+	if b.events == out {
+		b.events = nil
+	}
+	b.mu.Unlock()
 	return ctx.Err()
 }
 func (b *fakeClip) Read() (value, error) { b.mu.Lock(); defer b.mu.Unlock(); return b.v, nil }
@@ -229,12 +238,11 @@ func TestDuplex(t *testing.T) {
 				t.Fatal("disagreed on connection")
 			}
 			done := make(chan error, 2)
-			noop := func(string) {}
 			aa, ab := testApp(t, ctx), testApp(t, ctx)
 			aa.prefs.Pin = b.id
 			ab.prefs.Pin = a.id
-			go func() { done <- syncSession(ctx, c, ca, fa, b.id > a.id, noop, aa) }()
-			go func() { done <- syncSession(ctx, d, cb, fb, a.id > b.id, noop, ab) }()
+			go func() { done <- syncSession(ctx, c, ca, fa, b.id > a.id, aa) }()
+			go func() { done <- syncSession(ctx, d, cb, fb, a.id > b.id, ab) }()
 			<-ca.ready
 			<-cb.ready
 			if err := aa.setLimits(limits{Count: 51, MiB: 110}); err != nil {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -37,6 +38,8 @@ export default class NoClip extends Extension {
         this._indicator = new PanelMenu.Button(0.0, 'NoClip');
         const icon = Gio.File.new_for_path(this.path + '/noclip.svg');
         this._icon = new St.Icon({gicon: new Gio.FileIcon({file: icon}), style_class: 'system-status-icon'});
+        this._gray = new Clutter.DesaturateEffect({factor: 1.0});
+        this._icon.add_effect(this._gray);
         this._indicator.add_child(this._icon);
         const menu = this._indicator.menu;
         const label = text => {
@@ -52,7 +55,9 @@ export default class NoClip extends Extension {
         this._code.get_parent().hide();
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         menu.addAction('IP로 연결하기', () => this._send({Op: 'ip'}));
-        menu.addAction('공유 폴더 선택', () => this._send({Op: 'folder'}));
+        this._sendFolder = menu.addAction('폴더 보내기', () => this._send({Op: 'sendFolder'}));
+        this._sendFolder.setSensitive(false);
+        menu.addAction('클립보드 공유 범위 설정', () => this._send({Op: 'folder'}));
         this._limits = menu.addAction('파일 수신 한도', () => this._send({Op: 'limits'}));
         this._mute = menu.addAction('수신 알림 끄기', () => this._send({Op: 'mute'}));
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -112,6 +117,7 @@ export default class NoClip extends Extension {
                 } else if (m.Op === 'status') {
                     const v = m.View;
                     this._status.text = v.Status;
+                    this._sendFolder.setSensitive(Boolean(v.CanSendFolder));
                     this._local.text = '내 IP   ' + v.Local;
                     this._remote.text = v.IP ? '상대 IP   ' + v.IP : '등록된 기기 없음';
                     this._forget.setSensitive(Boolean(v.IP));
@@ -119,8 +125,8 @@ export default class NoClip extends Extension {
                     this._code.get_parent().visible = Boolean(v.Code);
                     this._mute.label.text = v.Muted ? '수신 알림 켜기' : '수신 알림 끄기';
                     this._limits.label.text = '수신 한도  (' + v.LimitTitle + ')';
-                    this._pause.label.text = v.Paused ? '공유 다시 시작' : '공유 일시 중지';
-                    this._icon.opacity = v.Paused ? 135 : 255;
+                    this._pause.label.text = v.PauseTitle;
+                    this._gray.set_enabled(!v.Sharing);
                 } else if (m.Op === 'put') {
                     this._seq++;
                     if (m.Mime === FILES)
@@ -190,6 +196,8 @@ export default class NoClip extends Extension {
         if (signal && p) {
             try { p.send_signal(15); } catch { /* already stopped */ }
         }
+        this._gray.set_enabled(true);
+        this._sendFolder.setSensitive(false);
         this._status.text = '서비스 중지됨, NoClip을 다시 실행하세요';
     }
 
@@ -200,7 +208,7 @@ export default class NoClip extends Extension {
         this._indicator.destroy();
         this._indicator = this._clip = this._selection = null;
         this._status = this._local = this._remote = this._code = this._pause = this._icon = null;
-        this._limits = this._mute = this._forget = null;
+        this._limits = this._mute = this._forget = this._gray = this._sendFolder = null;
     }
 
     disable() {

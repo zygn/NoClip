@@ -82,9 +82,13 @@ func (s *storage) close() {
 		return
 	}
 	s.root.Close()
+	s.clearBatches()
+}
+func (s *storage) clearBatches() {
 	for _, d := range s.batches {
 		os.RemoveAll(d)
 	}
+	s.batches = nil
 }
 
 // Enforce the same leaf-name constraints on both platforms, including NTFS

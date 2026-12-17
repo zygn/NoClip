@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,7 +35,9 @@ type preferences struct {
 type display struct {
 	Status, Local, IP, Code string
 	Paused, Muted           bool
-	LimitTitle              string
+	Sharing, PeerPaused     bool
+	CanSendFolder           bool
+	LimitTitle, PauseTitle  string
 }
 type app struct {
 	ctx           context.Context
@@ -47,6 +50,9 @@ type app struct {
 	events        chan string
 	views         chan display
 	limitsChanged chan struct{}
+	pauseChanged  chan bool
+	sendFolder    chan struct{}
+	pickFolder    folderPicker
 	notices       chan int
 	viewMu        sync.Mutex
 	view          display
@@ -78,6 +84,9 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	a := &app{ctx: ctx, cancel: cancel, me: me, path: filepath.Join(filepath.Dir(key), "peer.json"), events: make(chan string, 8), views: make(chan display, 16), limitsChanged: make(chan struct{}, 1), notices: make(chan int, 1), confirm: confirmRequest}
+	a.pauseChanged = make(chan bool)
+	a.sendFolder = make(chan struct{})
+	a.pickFolder = chooseFolder
 	a.prefs.Folder = home
 	a.prefs.Limits = defaults()
 	if b, err := os.ReadFile(a.path); err == nil {
@@ -156,17 +165,44 @@ func pairCode(first, second string) string {
 
 func (a *app) show(message string) { a.displayStatus(message, "") }
 func (a *app) displayStatus(message, code string) {
+	a.publish(display{Status: message, Code: code})
+}
+
+func (a *app) currentView() display {
+	a.viewMu.Lock()
+	defer a.viewMu.Unlock()
+	return a.view
+}
+
+// Connection state is independent of the text shown for an individual copy.
+func (a *app) publish(next display) {
 	a.viewMu.Lock()
 	defer a.viewMu.Unlock()
 	p := a.settings()
-	if message != "" {
+	if next.Status != "" || next.PeerPaused {
 		if p.Pin != "" {
-			code = pairCode(a.me.id, p.Pin)
+			next.Code = pairCode(a.me.id, p.Pin)
 		}
-		a.view = display{Status: message, Local: localAddresses(), Code: code}
+		next.Local = localAddresses()
+		a.view = next
 	}
 	a.view.IP, a.view.Paused, a.view.Muted = p.IP, p.Paused, p.Muted
 	a.view.LimitTitle = p.Limits.label()
+	a.view.Sharing = a.view.Sharing && !p.Paused && !a.view.PeerPaused
+	a.view.CanSendFolder = a.view.CanSendFolder && a.view.Sharing
+	switch {
+	case p.Paused && a.view.PeerPaused:
+		a.view.Status = "양쪽 PC에서 공유 일시 중지됨"
+		a.view.PauseTitle = "이 PC의 일시 중지 해제"
+	case p.Paused:
+		a.view.Status = "공유 일시 중지됨"
+		a.view.PauseTitle = "공유 다시 시작"
+	case a.view.PeerPaused:
+		a.view.Status = "상대 PC에서 공유 일시 중지됨"
+		a.view.PauseTitle = "이 PC에서도 일시 중지"
+	default:
+		a.view.PauseTitle = "공유 일시 중지"
+	}
 	select {
 	case a.views <- a.view:
 	case <-a.ctx.Done():
@@ -185,7 +221,7 @@ func (a *app) control() {
 	defer halt()
 	start := func() {
 		p := a.settings()
-		if p.Paused {
+		if p.Paused && p.Pin == "" {
 			a.show("공유 일시 중지됨")
 			return
 		}
@@ -206,17 +242,32 @@ func (a *app) control() {
 			title := zenity.Title("NoClip")
 			switch action {
 			case "ip":
-				input, err = zenity.Entry("연결할 PC의 IP 주소를 입력하세요.\n상대가 승인하면 복사하는 텍스트와 파일이 양쪽에 공유됩니다.\n비밀번호 등 민감한 내용도 전송될 수 있습니다.\n보낼 파일 폴더  "+p.Folder, title, zenity.EntryText(p.IP), zenity.OKLabel("연결 요청"), zenity.CancelLabel("취소"), zenity.Context(a.ctx))
+				prompt := "연결할 PC의 IP 주소를 입력하세요."
+				if runtime.GOOS != "windows" {
+					prompt = "연결할 PC의 IP 주소를 입력하세요.\n상대가 승인하면 복사하는 텍스트와 파일이 양쪽에 공유됩니다.\n비밀번호 등 민감한 내용도 전송될 수 있습니다.\n보낼 파일 폴더  " + p.Folder
+				}
+				input, err = zenity.Entry(prompt, title, zenity.EntryText(p.IP), zenity.OKLabel("연결 요청"), zenity.CancelLabel("취소"), zenity.Context(a.ctx))
 				if err != nil {
 					continue
 				}
 				input = strings.TrimSpace(input)
 				if !acceptable(input) || strings.Contains(", "+localAddresses()+", ", ", "+input+", ") {
-					zenity.Error("다른 PC의 LAN 또는 Tailscale IPv4 주소를 입력하세요.", title)
+					zenity.Error("상대 PC의 ‘내 IP’에 표시된 주소를 입력하세요.", title)
 					continue
 				}
+			case "sendFolder":
+				if a.currentView().CanSendFolder {
+					select {
+					case a.sendFolder <- struct{}{}:
+					case <-a.ctx.Done():
+						return
+					case <-time.After(time.Second):
+						zenity.Info("현재 전송이 끝난 후 다시 시도하세요.", title, zenity.Context(a.ctx))
+					}
+				}
+				continue
 			case "folder":
-				input, err = zenity.SelectFile(title, zenity.Directory(), zenity.Filename(p.Folder), zenity.Context(a.ctx))
+				input, err = zenity.SelectFile(zenity.Title("NoClip 클립보드로 보낼 파일의 범위 선택"), zenity.Directory(), zenity.Filename(p.Folder), zenity.Context(a.ctx))
 				if err != nil {
 					continue
 				}
@@ -239,7 +290,24 @@ func (a *app) control() {
 					}
 				}
 				continue
-			case "pause", "forget":
+			case "pause":
+				if err := a.change(func(q *preferences) { q.Paused = !q.Paused }); err != nil {
+					halt()
+					a.show("설정을 저장하지 못해 공유를 중지했습니다")
+					continue
+				}
+				if !p.Paused {
+					a.show("")
+				}
+				// If a large transfer blocks the writer, close the connection
+				// promptly and announce our state during the next handshake.
+				if p.Pin != "" && a.signalPause(!p.Paused) {
+					continue
+				}
+				halt()
+				start()
+				continue
+			case "forget":
 			case "quit":
 				a.cancel()
 				return
@@ -257,8 +325,6 @@ func (a *app) control() {
 					q.Paused = false
 				case "folder":
 					q.Folder = input
-				case "pause":
-					q.Paused = !q.Paused
 				case "forget":
 					q.IP = ""
 					q.Pin = ""
@@ -296,6 +362,10 @@ func (a *app) network(ctx context.Context, p preferences) {
 		}
 		if err == nil {
 			err = a.session(ctx, c, &p, store)
+			if errors.Is(err, errLegacyPaused) {
+				a.show("공유 일시 중지됨")
+				return
+			}
 			if errors.Is(err, errWatch) {
 				a.show("클립보드 접근 권한을 확인하세요")
 				return
@@ -458,8 +528,7 @@ func (a *app) session(ctx context.Context, c *tls.Conn, p *preferences, store *s
 	if err := a.exchangeLimits(c, remote > a.me.id); err != nil {
 		return err
 	}
-	a.show("공유 중")
-	return syncSession(ctx, c, a.clip, store, remote > a.me.id, a.show, a)
+	return syncSession(ctx, c, a.clip, store, remote > a.me.id, a)
 }
 func authenticate(ctx context.Context, raw net.Conn, cfg *tls.Config, server bool) (*tls.Conn, error) {
 	var c *tls.Conn

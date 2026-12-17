@@ -9,7 +9,7 @@ import (
 func (a *app) tray() error {
 	done := make(chan struct{})
 	systray.Run(func() {
-		systray.SetIcon(assets.TrayIcon)
+		systray.SetIcon(assets.TrayIconFor(false))
 		systray.SetTooltip("NoClip")
 		label := func(text string) *systray.MenuItem { m := systray.AddMenuItem(text, ""); m.Disable(); return m }
 		label("NoClip 1.0")
@@ -19,7 +19,9 @@ func (a *app) tray() error {
 		code := label("확인 코드")
 		systray.AddSeparator()
 		ip := systray.AddMenuItem("IP로 연결하기", "")
-		folder := systray.AddMenuItem("공유 폴더 선택", "")
+		sendFolder := systray.AddMenuItem("폴더 보내기", "상대 PC가 저장 위치를 선택하면 폴더를 보냅니다")
+		sendFolder.Disable()
+		folder := systray.AddMenuItem("클립보드 공유 범위 설정", "")
 		limits := systray.AddMenuItem("파일 수신 한도", "")
 		mute := systray.AddMenuItem("수신 알림 끄기", "")
 		a.addStartupMenu()
@@ -30,6 +32,7 @@ func (a *app) tray() error {
 		quit := systray.AddMenuItem(quitTitle, "")
 		go func() { defer close(done); a.control() }()
 		go func() {
+			sharing := false
 			for {
 				var action string
 				select {
@@ -37,7 +40,16 @@ func (a *app) tray() error {
 					systray.Quit()
 					return
 				case v := <-a.views:
+					if sharing != v.Sharing {
+						sharing = v.Sharing
+						systray.SetIcon(assets.TrayIconFor(sharing))
+					}
 					status.SetTitle(v.Status)
+					if v.CanSendFolder {
+						sendFolder.Enable()
+					} else {
+						sendFolder.Disable()
+					}
 					systray.SetTooltip("NoClip\n" + v.Status)
 					local.SetTitle("내 IP   " + v.Local)
 					if v.IP == "" {
@@ -59,16 +71,14 @@ func (a *app) tray() error {
 					} else {
 						mute.SetTitle("수신 알림 끄기")
 					}
-					if v.Paused {
-						pause.SetTitle("공유 다시 시작")
-					} else {
-						pause.SetTitle("공유 일시 중지")
-					}
+					pause.SetTitle(v.PauseTitle)
 					continue
 				case <-ip.ClickedCh:
 					action = "ip"
 				case <-folder.ClickedCh:
 					action = "folder"
+				case <-sendFolder.ClickedCh:
+					action = "sendFolder"
 				case <-limits.ClickedCh:
 					action = "limits"
 				case <-mute.ClickedCh:

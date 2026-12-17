@@ -48,7 +48,10 @@ func normalize(s string) (string, error) {
 }
 
 // All wire fields are big endian. Kind 3 is reserved for settings changes.
+// Only peers negotiating pause support may send the single-byte controls.
 type frame struct {
+	control  byte
+	folder   *folderMessage
 	clock    uint64
 	text     string
 	outgoing []outgoingFile
@@ -226,7 +229,7 @@ func (w activeWriter) Write(b []byte) (int, error) {
 	return w.Conn.Write(b)
 }
 
-func readLoop(ctx context.Context, c net.Conn, in chan<- frame, a *app) error {
+func readLoop(ctx context.Context, c net.Conn, in chan<- frame, a *app, controls, peerPaused bool, approved <-chan folderTarget) error {
 	var prev uint64
 	r := bufio.NewReaderSize(activeReader{c}, 64<<10)
 	for {
@@ -236,6 +239,37 @@ func readLoop(ctx context.Context, c net.Conn, in chan<- frame, a *app) error {
 		tag, err := r.Peek(1)
 		if err != nil {
 			return err
+		}
+		if approved != nil && tag[0] >= folderOffer && tag[0] <= folderFailed {
+			kind := tag[0]
+			r.Discard(1)
+			if kind == folderData && peerPaused {
+				return errProtocol
+			}
+			f, err := readFolderFrame(r, kind, approved, a)
+			if err != nil {
+				return err
+			}
+			select {
+			case in <- f:
+			case <-ctx.Done():
+				f.incoming.discard()
+				return ctx.Err()
+			}
+			continue
+		}
+		if controls && (tag[0] == pauseOn || tag[0] == pauseOff || tag[0] == pauseAck) {
+			control := frame{control: tag[0]}
+			if control.control != pauseAck {
+				peerPaused = control.control == pauseOn
+			}
+			r.Discard(1)
+			select {
+			case in <- control:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
 		}
 		if tag[0] == 3 {
 			r.Discard(1)
@@ -248,7 +282,12 @@ func readLoop(ctx context.Context, c net.Conn, in chan<- frame, a *app) error {
 			}
 			continue
 		}
-		f, err := receive(r, a.settings().Limits)
+		p := a.settings()
+		if (tag[0] == 1 || tag[0] == 2) && (peerPaused || p.Paused) {
+			// Reject a new payload before it can create any temporary files.
+			return errProtocol
+		}
+		f, err := receive(r, p.Limits)
 		if err != nil {
 			return err
 		}
@@ -269,38 +308,161 @@ func readLoop(ctx context.Context, c net.Conn, in chan<- frame, a *app) error {
 	}
 }
 
-func syncSession(parent context.Context, c net.Conn, clip clipboard, files *storage, peerWins bool, status func(string), a *app) error {
+func syncSession(parent context.Context, c net.Conn, clip clipboard, files *storage, peerWins bool, a *app) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	changes := make(chan struct{}, 1)
-	watchFailed := make(chan error, 1)
-	go func() { watchFailed <- clip.Watch(ctx, changes) }()
+	localPaused := a.settings().Paused
+	controls := supportsPause(c)
+	var peerPaused bool
+	var toggles <-chan bool
+	if controls {
+		var err error
+		peerPaused, err = exchangePause(c, localPaused, peerWins)
+		if err != nil {
+			return err
+		}
+		toggles = a.pauseChanged
+	} else if localPaused {
+		return errLegacyPaused
+	}
+	defer a.show("연결 끊김")
+	var approved chan folderTarget
+	if supportsFolders(c) {
+		approved = make(chan folderTarget, 1)
+	}
+	folders := folderSession{enabled: approved != nil, approved: approved}
+	defer folders.reset()
+	status := func(message string) {
+		if folders.progress != "" {
+			message = folders.progress
+		}
+		a.publish(display{Status: message, Sharing: true, CanSendFolder: folders.enabled && folders.cancel == nil})
+	}
 	incoming := make(chan frame)
 	readFailed := make(chan error, 1)
-	go func() { readFailed <- readLoop(ctx, c, incoming, a) }()
+	go func(paused bool) { readFailed <- readLoop(ctx, c, incoming, a, controls, paused, approved) }(peerPaused)
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
 	s := state{remoteWinsTie: peerWins, files: files}
 	w := activeWriter{c}
+	var watch clipWatch
+	defer watch.stop()
+	var waiting int
+	var ackTimeout <-chan time.Time
+	refresh := func() {
+		if localPaused || peerPaused || waiting != 0 {
+			folders.reset()
+			watch.stop()
+			files.clearBatches()
+			s.last = [sha256.Size]byte{}
+			if peerPaused {
+				a.publish(display{PeerPaused: true})
+			} else if localPaused {
+				a.show("공유 일시 중지됨")
+			} else {
+				a.show("공유 다시 시작 중")
+			}
+		} else {
+			watch.start(ctx, clip)
+			status("공유 중")
+		}
+	}
+	refresh()
 	for {
 		var f frame
 		var err error
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-watchFailed:
+		case err := <-watch.failed:
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return fmt.Errorf("%w: %v", errWatch, err)
 		case err := <-readFailed:
 			return err
+		case <-ackTimeout:
+			// A busy peer may still be writing a file. Abort and renegotiate
+			// the pause before accepting any clipboard data on a fresh link.
+			return errPauseTimeout
+		case localPaused = <-toggles:
+			if localPaused {
+				waiting++
+				if waiting == 1 {
+					ackTimeout = time.After(2 * time.Second)
+				}
+				refresh()
+			}
+			if err := writeControl(c, pauseByte(localPaused)); err != nil {
+				return err
+			}
+			if !localPaused {
+				refresh()
+			}
+			continue
+		case <-a.sendFolder:
+			if folders.enabled && folders.cancel == nil && watch.changes != nil && !a.settings().Paused && a.pickFolder != nil {
+				folders.pick(ctx, a, nil)
+				status(folders.progress)
+			}
+			continue
+		case choice := <-folders.choice:
+			if a.settings().Paused {
+				folders.reset()
+				continue
+			}
+			message, err := folders.selected(w, choice, a)
+			if err != nil {
+				return err
+			}
+			status(message)
+			continue
 		case <-a.limitsChanged:
 			if err := writeLimits(w, a.settings().Limits); err != nil {
 				return err
 			}
 			continue
 		case update := <-incoming:
+			if update.folder != nil {
+				active := watch.changes != nil && !a.settings().Paused
+				message, err := folders.handle(ctx, a, w, update, active, status)
+				if err != nil {
+					return err
+				}
+				if active && message != "" {
+					status(message)
+				}
+				continue
+			}
+			if update.control != 0 {
+				notifyPause := update.control == pauseOn && !peerPaused && !localPaused
+				switch update.control {
+				case pauseAck:
+					if waiting == 0 {
+						return errProtocol
+					}
+					waiting--
+					if waiting == 0 {
+						ackTimeout = nil
+					}
+				case pauseOn, pauseOff:
+					peerPaused = update.control == pauseOn
+				}
+				refresh()
+				if notifyPause {
+					a.received(peerPauseNotice)
+				}
+				if update.control == pauseOn {
+					if err := writeControl(c, pauseAck); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if watch.changes == nil || a.settings().Paused {
+				update.incoming.discard()
+				continue
+			}
 			applied, err := s.remote(clip, update)
 			if err != nil {
 				status("수신하지 못했습니다. 클립보드와 저장 공간을 확인하세요")
@@ -316,7 +478,10 @@ func syncSession(parent context.Context, c net.Conn, clip clipboard, files *stor
 			}
 			continue
 		case <-ping.C:
-		case <-changes:
+		case <-watch.changes:
+			if a.settings().Paused {
+				continue
+			}
 			l := a.settings().Limits
 			f, err = s.local(clip, l)
 			if err == nil && f.clock == 0 {
@@ -348,6 +513,9 @@ func syncSession(parent context.Context, c net.Conn, clip clipboard, files *stor
 				}
 				status(fmt.Sprintf("파일 %d개 전송 중", len(f.outgoing)))
 			}
+		}
+		if f.clock != 0 && a.settings().Paused {
+			continue
 		}
 		if err := send(w, f, files); err != nil {
 			return err

@@ -10,7 +10,24 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"github.com/zygn/NoClip/assets"
 )
+
+func TestTrayIconLoading(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "NoClip.ico")
+	for _, sharing := range []bool{false, true} {
+		if err := os.WriteFile(path, assets.TrayIconFor(sharing), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Use the same flags as systray, without creating a tray window.
+		h, _, err := user.NewProc("LoadImageW").Call(0, uintptr(unsafe.Pointer(utf(path))), 1, 0, 0, 0x10|0x40)
+		if h == 0 {
+			t.Fatal("LoadImageW", sharing, err)
+		}
+		user.NewProc("DestroyIcon").Call(h)
+	}
+}
 
 // Test only inside a separate, non-interactive window station. Never call
 // EmptyClipboard on the interactive user's window station, even on failure.
