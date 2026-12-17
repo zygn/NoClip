@@ -35,11 +35,45 @@ NoClip은 두 PC 사이에서 텍스트와 파일을 양방향으로 공유하�
 
 ## 지원 범위
 
-한 번에 한 기기와 연결합니다. 사설 IPv4 또는 양쪽에서 접근 가능한 `100.64.0.0/10` 주소를 사용합니다. 연결에는 TCP 47381 포트가 필요합니다. 신뢰하는 상대에게만 접근을 허용하세요.
+한 번에 한 기기와 연결합니다. 상대 PC의 IP를 입력하면 됩니다. 신뢰하는 상대에게만 접근을 허용하세요. 공인 IP는 권장하지 않습니다. 
 
 일반 텍스트와 파일을 지원합니다. 폴더, 서식 있는 텍스트, 클립보드에 직접 복사한 이미지 데이터는 지원하지 않습니다. 스크린샷은 파일로 저장한 뒤 보낼 수 있습니다.
 
 [설치와 문제 해결](docs/USAGE.md) | [직접 빌드하기](docs/BUILD.md) | [연결과 데이터 처리](docs/PROTOCOL.md) | [변경 기록](CHANGELOG.md)
+
+## 제거하기
+
+종료하면 수신한 임시 파일이 삭제됩니다. 보관할 파일은 먼저 원하는 폴더에 붙여넣으세요.
+
+### Windows
+
+1. 트레이에서 NoClip 아이콘을 우클릭하고 **로그온시 자동 시작**이 체크되어 있으면 해제합니다.
+2. **종료**를 누른 뒤 `NoClip.exe`와 직접 만든 바로가기를 삭제합니다.
+
+### Linux GNOME
+
+**서비스 종료**만 누르면 다음 로그인 때 다시 실행됩니다. 완전히 제거하려면 설치한 사용자 계정으로 터미널에서 다음 명령을 실행하세요. `sudo`는 필요하지 않습니다.
+
+```sh
+gnome-extensions disable noclip@local
+gnome-extensions uninstall noclip@local
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+rm -f -- "$data/applications/noclip.desktop" "$data/icons/hicolor/scalable/apps/noclip.svg"
+```
+
+압축을 푼 폴더에 남은 `NoClip` 바로가기도 삭제하세요. GNOME 확장 없이 실행 파일을 직접 사용했다면 트레이에서 **서비스 종료**를 누르고 해당 실행 파일만 삭제하면 됩니다.
+
+### 설정과 기기 키 삭제 (선택)
+
+재설치 후 기존 기기와 다시 연결하려면 설정 파일을 남겨 두세요. 등록 정보와 설정까지 지우려면 앱을 종료한 뒤 아래 폴더에서 `peer.json`과 `identity.key`를 삭제하세요.
+
+| 운영체제 | 설정 폴더 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\noclip` |
+| Linux | `~/.config/noclip` 또는 `XDG_CONFIG_HOME`을 지정한 경우 `$XDG_CONFIG_HOME/noclip` |
+
+기기 키를 삭제한 뒤 재설치하면 새 키가 생성됩니다. 상대 PC에서도 **기기 등록 해제**를 누른 다음 다시 연결하세요.
 
 ## 기여자
 
